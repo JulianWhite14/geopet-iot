@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoPet - Panel de Control IoT</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f1f5f9; margin: 0; padding: 20px; text-align: center; color: #334155; }
+        .dashboard { max-width: 500px; margin: 0 auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+        h1 { color: #0f172a; margin-bottom: 5px; }
+        .badge { background-color: #3b82f6; color: white; padding: 5px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; }
+        
+        /* Panel de Visualización */
+        .display-box { background-color: #f8fafc; border: 2px solid #e2e8f0; border-radius: 10px; padding: 20px; margin: 20px 0; transition: 0.3s; }
+        .distance { font-size: 70px; font-weight: bold; color: #0ea5e9; margin: 10px 0; }
+        .status-text { font-size: 22px; font-weight: bold; color: #64748b; }
+
+        /* Panel de Controles */
+        .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-top: 20px; }
+        button { padding: 15px; font-size: 16px; font-weight: bold; border: none; border-radius: 8px; cursor: pointer; transition: 0.2s; color: white; }
+        .btn-panico { background-color: #ef4444; }
+        .btn-panico:hover { background-color: #dc2626; }
+        .btn-silencio { background-color: #8b5cf6; }
+        .btn-silencio:hover { background-color: #7c3aed; }
+        
+        .slider-container { grid-column: span 2; background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; margin-top: 10px;}
+        input[type=range] { width: 100%; margin-top: 10px; }
+        
+        /* Clases dinámicas de color asignadas por JS */
+        .bg-seguro { border-color: #22c55e !important; background-color: #f0fdf4 !important; }
+        .bg-medio { border-color: #eab308 !important; background-color: #fefce8 !important; }
+        .bg-alerta { border-color: #ef4444 !important; background-color: #fef2f2 !important; }
+        .bg-panico { border-color: #991b1b !important; background-color: #fef2f2 !important; animation: parpadeo 1s infinite; }
+
+        @keyframes parpadeo { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+<div class="dashboard">
+    <h1>🐾 GeoPet Web</h1>
+    <span class="badge" id="conexion-badge">Conectando al servidor...</span>
+
+    <div class="display-box" id="caja-estado">
+        <p style="margin: 0; font-size: 18px;">Distancia de la Mascota:</p>
+        <div class="distance" id="valor-distancia">-- cm</div>
+        <div class="status-text" id="texto-estado">Esperando datos...</div>
+    </div>
+
+    <h3 style="text-align: left; margin-bottom: 5px; border-bottom: 2px solid #e2e8f0; padding-bottom: 5px;">Panel de Control</h3>
+    <div class="controls">
+        <button class="btn-panico" id="btnPanico" onclick="togglePanico()">🚨 Activar Pánico</button>
+        <button class="btn-silencio" id="btnSilencio" onclick="toggleSilencio()">🔕 Silenciar Alarma</button>
+        
+        <div class="slider-container">
+            <label style="font-weight: bold;">Rango Máximo Permitido: <span id="rango-valor" style="color:#0ea5e9;">100</span> cm</label>
+            <input type="range" id="sliderRango" min="30" max="300" value="100" onchange="cambiarRango()">
+        </div>
+    </div>
+</div>
+
+<script>
+    // Configuración del Broker MQTT Público (WebSockets)
+    const brokerUrl = 'wss://broker.emqx.io:8084/mqtt';
+    const client = mqtt.connect(brokerUrl);
+
+    // Tópicos exactos a los del código de la ESP32
+    const topicoBase = "udistrital/geopet";
+    const subDistancia = topicoBase + "/distancia";
+    const subEstado = topicoBase + "/estado";
+    const pubPanico = topicoBase + "/comando/panico";
+    const pubSilenciar = topicoBase + "/comando/silenciar";
+    const pubRango = topicoBase + "/comando/rango";
+
+    // Variables de control de los botones
+    let estadoPanico = false;
+    let estadoSilencio = false;
+
+    // Evento: Al conectar con el Broker
+    client.on('connect', () => {
+        document.getElementById('conexion-badge').innerText = "En línea 🟢";
+        document.getElementById('conexion-badge').style.backgroundColor = "#22c55e";
+        
+        // Suscribirse para escuchar la ESP32
+        client.subscribe(subDistancia);
+        client.subscribe(subEstado);
+    });
+
+    // Evento: Al recibir un mensaje de la ESP32
+    client.on('message', (topic, message) => {
+        const msgStr = message.toString();
+        
+        if (topic === subDistancia) {
+            document.getElementById('valor-distancia').innerText = msgStr + " cm";
+        } 
+        else if (topic === subEstado) {
+            document.getElementById('texto-estado').innerText = msgStr;
+            actualizarColores(msgStr);
+        }
+    });
+
+    // Cambiar colores de la interfaz según el estado
+    function actualizarColores(estado) {
+        const caja = document.getElementById('caja-estado');
+        caja.className = "display-box"; // Reset
+        
+        if (estado === "ZONA SEGURA") caja.classList.add("bg-seguro");
+        else if (estado === "DISTANCIA MEDIA") caja.classList.add("bg-medio");
+        else if (estado === "ADVERTENCIA" || estado === "FUERA DE RANGO!") caja.classList.add("bg-alerta");
+        else if (estado === "MODO PANICO!") caja.classList.add("bg-panico");
+    }
+
+    // --- FUNCIONES INTERACTIVAS (Envían comandos a la ESP32) ---
+
+    function togglePanico() {
+        estadoPanico = !estadoPanico;
+        const btn = document.getElementById('btnPanico');
+        
+        if (estadoPanico) {
+            client.publish(pubPanico, "ON");
+            btn.innerText = "🛑 Desactivar Pánico";
+            btn.style.backgroundColor = "#991b1b";
+        } else {
+            client.publish(pubPanico, "OFF");
+            btn.innerText = "🚨 Activar Pánico";
+            btn.style.backgroundColor = "#ef4444";
+        }
+    }
+
+    function toggleSilencio() {
+        estadoSilencio = !estadoSilencio;
+        const btn = document.getElementById('btnSilencio');
+        
+        if (estadoSilencio) {
+            client.publish(pubSilenciar, "ON");
+            btn.innerText = "🔔 Activar Sonido";
+            btn.style.backgroundColor = "#4c1d95";
+        } else {
+            client.publish(pubSilenciar, "OFF");
+            btn.innerText = "🔕 Silenciar Alarma";
+            btn.style.backgroundColor = "#8b5cf6";
+        }
+    }
+
+    function cambiarRango() {
+        const nuevoRango = document.getElementById('sliderRango').value;
+        document.getElementById('rango-valor').innerText = nuevoRango;
+        // Enviar el nuevo valor por MQTT a la ESP32
+        client.publish(pubRango, nuevoRango.toString());
+    }
+</script>
+
+</body>
+</html>
